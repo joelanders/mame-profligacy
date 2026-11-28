@@ -1,0 +1,71 @@
+name: Korg Prophecy macOS runner retry
+
+# GitHub's hosted macOS runners are often unavailable.  In 13 of 30 no-ROM gate
+# runs from 2026-11-20 to 2026-11-28 the macOS job was cancelled after about 15
+# minutes ("The job was not acquired by Runner of type hosted even after
+# multiple attempts"), and the run went red although no test had failed.  This
+# workflow re-runs only that job, so a red gate means a real failure.
+#
+# It reads the GitHub API and nothing else: it never checks out or runs code
+# from the branch or pull request.
+
+on:
+  workflow_run:
+    workflows: [Korg Prophecy no-ROM gates]
+    types: [completed]
+
+permissions:
+  actions: write
+
+jobs:
+  retry-macos:
+    # A run replaced by a newer push ends "cancelled", even when its macOS job
+    # was still waiting; a run whose only problem was a missing runner ends
+    # "failure".  run_attempt < 3 allows at most two retries.
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 3
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Re-run macOS jobs that never got a runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          WORKFLOW_ID: ${{ github.event.workflow_run.workflow_id }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          EVENT: ${{ github.event.workflow_run.event }}
+        run: |
+          set -euo pipefail
+
+          # Only the newest run for the branch.  The gate cancels older runs in
+          # its concurrency group, so re-running an old one would cancel the
+          # newer run instead.
+          latest=$(gh api -X GET "repos/$REPO/actions/workflows/$WORKFLOW_ID/runs" \
+            -f branch="$HEAD_BRANCH" -f event="$EVENT" -F per_page=1 \
+            --jq '.workflow_runs[0].id')
+          if [ "$latest" != "$RUN_ID" ]; then
+            echo "Run $RUN_ID is not the newest $EVENT run for its branch ($latest); leaving it."
+            exit 0
+          fi
+
+          # Retry only when every unsuccessful job is a macOS job that was never
+          # given a runner: cancelled, no runner name, no steps.  Any other
+          # failure is left for a person to read.
+          missed=$(gh api "repos/$REPO/actions/runs/$RUN_ID/jobs?filter=latest&per_page=100" --jq '
+            [.jobs[] | select(.conclusion != "success" and .conclusion != "skipped")]
+            | if length > 0 and all(.conclusion == "cancelled"
+                                    and (.runner_name // "") == ""
+                                    and (.steps | length) == 0
+                                    and (.name | test("macos")))
+              then .[].id else empty end')
+          if [ -z "$missed" ]; then
+            echo "No macOS job missed its runner, or another job failed; nothing to retry."
+            exit 0
+          fi
+
+          for id in $missed; do
+            echo "Re-running job $id: its macOS runner was never acquired."
+            if [ -z "${DRY_RUN:-}" ]; then
+              gh api -X POST "repos/$REPO/actions/jobs/$id/rerun"
+            fi
+          done
