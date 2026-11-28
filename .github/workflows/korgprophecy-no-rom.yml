@@ -7,6 +7,10 @@ on:
     # instead of in every open pull request.
     branches: [profligacy-public-v1]
   pull_request:
+    # A pull request into master, the upstream mirror (#1), carries the whole
+    # public history, whose old merge commits the audit rejects by design.
+    # Its tree is the publication branch, which the push run already tests.
+    branches-ignore: [master]
   workflow_dispatch:
 
 concurrency:

@@ -34,6 +34,7 @@ ALLOWED_EXACT = {
     ".github/workflows/docs.yml",
     ".github/workflows/hash.yml",
     ".github/workflows/includeguards.yml",
+    ".github/workflows/korgprophecy-macos-retry.yml",
     ".github/workflows/korgprophecy-no-rom.yml",
     ".github/workflows/language.yml",
     "PUBLIC_ACCEPTANCE.md",
