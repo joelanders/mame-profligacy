@@ -275,6 +275,7 @@ public:
 
 protected:
 	virtual void machine_start() override ATTR_COLD;
+	virtual void device_reset() override ATTR_COLD;
 	virtual void machine_reset() override ATTR_COLD;
 
 private:
@@ -1534,9 +1535,19 @@ void korgprophecy_state::machine_stop()
 	}
 }
 
-void korgprophecy_state::machine_reset()
+// A reset resets this device first, then its children, then calls machine_reset().
+// Each DSP's execute interface clears its cycle counter before the DSP's own reset
+// code runs, on this thread, while the cluster worker may still be running that DSP.
+// So the cluster stops here, before any child is touched; machine_reset() is too
+// late. The scheduler starts a new cluster from the reset clocks at the next slice.
+void korgprophecy_state::device_reset()
 {
 	cluster_shutdown();
+	driver_device::device_reset();
+}
+
+void korgprophecy_state::machine_reset()
+{
 	m_h8_porta = 0xff;
 	m_h8_portc = 0xff;
 	m_h8_port8 = 0xff;
