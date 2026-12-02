@@ -428,6 +428,7 @@ private:
 	TIMER_CALLBACK_MEMBER(host_service_tick);
 	TIMER_CALLBACK_MEMBER(inject_note_tick);   // KPROP_INJECT_NOTE: deterministic tick-exact note on/off
 	TIMER_CALLBACK_MEMBER(inject_sysex_tick);  // KPROP_INJECT_SYSEX: enqueue a .syx blob at a tick-exact time
+	TIMER_CALLBACK_MEMBER(test_soft_reset_tick); // KPROP_TEST_SOFT_RESET_AT: one soft reset at an emulated time
 	TIMER_CALLBACK_MEMBER(dsp_board_sync_tick);
 	void lcd_trace_control(u8 value);
 	void lcd_trace_data(u8 value);
@@ -596,6 +597,7 @@ private:
 	// Enqueues note-on/off bytes into the GUI MIDI RX path at exact EMULATED times (bypasses
 	// -midiin wall-clock delivery); makes sustain-vs-release measurement reliable.
 	emu_timer *m_inject_note_timer = nullptr;
+	emu_timer *m_test_soft_reset_timer = nullptr;
 	double m_inject_note_on = -1.0;
 	double m_inject_note_off = -1.0;
 	u8 m_inject_note = 60;
@@ -1240,6 +1242,17 @@ void korgprophecy_state::machine_start()
 		m_inject_note_phase = 0;
 		if (m_inject_note_on >= 0.0)
 			m_inject_note_timer->adjust(attotime::from_double(m_inject_note_on));
+	}
+
+	// KPSHIP-FORK: KPROP_TEST_SOFT_RESET_AT=<secs> schedules one soft reset at that
+	// emulated time. The plug-in never resets the machine this way; the hook checks
+	// that a soft reset while the multi-core DSP cluster is active is safe.
+	m_test_soft_reset_timer = timer_alloc(FUNC(korgprophecy_state::test_soft_reset_tick), this);
+	if (const char *env = std::getenv("KPROP_TEST_SOFT_RESET_AT"))
+	{
+		const double at = std::atof(env);
+		if (at > 0.0)
+			m_test_soft_reset_timer->adjust(attotime::from_double(at));
 	}
 
 	m_inject_sysex_timer = timer_alloc(FUNC(korgprophecy_state::inject_sysex_tick), this);
@@ -3608,6 +3621,13 @@ void korgprophecy_state::enqueue_gui_midi_bytes(std::vector<u8> &&bytes, const s
 
 	if (!m_gui_midi_rx_active && m_gui_midi_rx_timer != nullptr)
 		m_gui_midi_rx_timer->adjust(attotime::zero);
+}
+
+TIMER_CALLBACK_MEMBER(korgprophecy_state::test_soft_reset_tick)
+{
+	logerror("KPROP_TEST_SOFT_RESET_AT,T=%.6f\n", machine().time().as_double());
+	std::fprintf(stderr, "[kprop-test] soft reset at %.6f s\n", machine().time().as_double());
+	machine().schedule_soft_reset();
 }
 
 TIMER_CALLBACK_MEMBER(korgprophecy_state::inject_note_tick)
